@@ -1,11 +1,20 @@
 import React,{useCallback,useState} from "react";
-import {ActivityIndicator,Alert,ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View} from "react-native";
+import {ActivityIndicator,Alert,Platform,ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View} from "react-native";
+import DateTimePicker from "@react-native-community/datetimepicker";
 import {router,useFocusEffect} from "expo-router";
 import API from "@/src/services/api";
 import {useAuth} from "@/context/AuthContext";
 
 type Item={department:string;verification_service_id:number|null;engagement_type:string;id:number;title:string;description:string;requirements:string;status:string;service_id:number;state_id:number;area_id:number|null;service_name:string;state_name:string;area_name:string|null;closes_at:string|null};
 type Option={id:number;name:string};
+const formatClosingDate=(date:Date)=>`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
+const minimumClosingDate=()=>{const date=new Date();date.setHours(0,0,0,0);date.setDate(date.getDate()+1);return date;};
+const parseClosingDate=(value:string)=>{
+ const match=/^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:$|[T ])/.exec(value);
+ if(!match)return null;
+ const date=new Date(Number(match[1]),Number(match[2])-1,Number(match[3]));
+ return formatClosingDate(date)===match.slice(1).join("-")?date:null;
+};
 export default function VerificationVacancies(){
  const {isAuthenticated,loading:authLoading}=useAuth();
  const [permitted,setPermitted]=useState(false),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
@@ -13,6 +22,7 @@ export default function VerificationVacancies(){
  const [department,setDepartment]=useState("verification"),[engagement,setEngagement]=useState("assignment_based");
  const [service,setService]=useState<number|null>(null),[state,setState]=useState<number|null>(null),[area,setArea]=useState<number|null>(null),[picker,setPicker]=useState("");
  const [title,setTitle]=useState(""),[description,setDescription]=useState(""),[requirements,setRequirements]=useState(""),[closing,setClosing]=useState("");
+ const [showClosingPicker,setShowClosingPicker]=useState(false);
  const [editing,setEditing]=useState<number|null>(null);
  const refresh=useCallback(async()=>{
   const response=await API.get("/management/recruitment/vacancies");
@@ -40,6 +50,7 @@ export default function VerificationVacancies(){
  };
  const save=async()=>{
   if((department==="verification"&&!service)||!title.trim()||!description.trim()||!requirements.trim()){Alert.alert("Missing information","Provide a title, description and requirements. Verification vacancies also need a service.");return;}
+  if(closing&&(!parseClosingDate(closing)||closing<formatClosingDate(minimumClosingDate()))){Alert.alert("Invalid closing date","Choose a future closing date or clear it for ongoing recruitment.");return;}
   setBusy(true);
   try{
    const fields={department,verification_service_id:department==="verification"?service:null,engagement_type:engagement,state_id:state,area_id:area,title:title.trim(),description:description.trim(),requirements:requirements.trim(),closes_at:closing.trim()||null};
@@ -83,8 +94,16 @@ export default function VerificationVacancies(){
   <TextInput accessibilityLabel="Job description and responsibilities" style={[styles.input,styles.multi]} placeholder="Describe the duties, location and contract terms" value={description} onChangeText={setDescription} multiline maxLength={10000}/>
   <Text style={styles.label}>Applicant qualifications and requirements *</Text>
   <TextInput accessibilityLabel="Applicant qualifications and requirements" style={[styles.input,styles.multi]} placeholder="List qualifications, experience and tools required" value={requirements} onChangeText={setRequirements} multiline maxLength={10000}/>
-  <Text style={styles.label}>Application closing date and time (optional)</Text>
-  <TextInput accessibilityLabel="Application closing date and time" style={styles.input} placeholder="e.g. 2026-11-30T17:00:00+01:00" value={closing} onChangeText={setClosing} autoCapitalize="none"/>
+  <Text style={styles.label}>Application closing date (optional)</Text>
+  <TouchableOpacity accessibilityRole="button" accessibilityLabel="Choose application closing date" style={styles.input} disabled={busy} onPress={()=>setShowClosingPicker(true)}>
+   <Text style={{color:"#1b3449"}}>{closing?closing.split("-").reverse().join("-"):"Select closing date"}</Text>
+  </TouchableOpacity>
+  {showClosingPicker&&<View>
+   <DateTimePicker value={parseClosingDate(closing)&&closing>=formatClosingDate(minimumClosingDate())?parseClosingDate(closing)!:minimumClosingDate()} mode="date" display={Platform.OS==="ios"?"spinner":"default"} minimumDate={minimumClosingDate()}
+    onChange={(event,date)=>{if(Platform.OS!=="ios"||event.type==="dismissed")setShowClosingPicker(false);if(event.type==="set"&&date)setClosing(formatClosingDate(date));}}/>
+   {Platform.OS==="ios"&&<TouchableOpacity accessibilityRole="button" onPress={()=>setShowClosingPicker(false)}><Text style={styles.link}>Done</Text></TouchableOpacity>}
+  </View>}
+  {!!closing&&<TouchableOpacity accessibilityRole="button" onPress={()=>{setClosing("");setShowClosingPicker(false);}}><Text style={styles.link}>Clear closing date</Text></TouchableOpacity>}
   <Text style={styles.muted}>Fields marked * are required. Leave the closing date empty if recruitment is ongoing.</Text>
   <TouchableOpacity disabled={busy} style={styles.primary} onPress={()=>void save()}><Text style={styles.white}>{busy?"Saving...":editing?"Update draft":"Save draft vacancy"}</Text></TouchableOpacity>
   <Text style={styles.heading}>Vacancy register</Text>
@@ -93,7 +112,7 @@ export default function VerificationVacancies(){
     <Text style={styles.muted}>{x.department.replace(/_/g," ")} · {x.engagement_type.replace(/_/g," ")} · {x.state_id ? `State #${x.state_id}` : "Remote/unspecified"}</Text>
     <Text style={styles.muted}>Status: {x.status}</Text>
     <View style={styles.actions}>
-     {x.status==="draft"&&<><TouchableOpacity onPress={()=>{setEditing(x.id);setDepartment(x.department);setEngagement(x.engagement_type);setService(x.verification_service_id);void chooseState(x.state_id);setArea(x.area_id);setTitle(x.title);setDescription(x.description);setRequirements(x.requirements);setClosing(x.closes_at??"");}}><Text style={styles.link}>Edit</Text></TouchableOpacity><TouchableOpacity onPress={()=>transition(x,"publish")}><Text style={styles.link}>Publish</Text></TouchableOpacity></>}
+     {x.status==="draft"&&<><TouchableOpacity onPress={()=>{setEditing(x.id);setDepartment(x.department);setEngagement(x.engagement_type);setService(x.verification_service_id);void chooseState(x.state_id);setArea(x.area_id);setTitle(x.title);setDescription(x.description);setRequirements(x.requirements);setShowClosingPicker(false);const date=parseClosingDate(x.closes_at??"");setClosing(date?formatClosingDate(date):"");}}><Text style={styles.link}>Edit</Text></TouchableOpacity><TouchableOpacity onPress={()=>transition(x,"publish")}><Text style={styles.link}>Publish</Text></TouchableOpacity></>}
      {x.status==="published"&&<TouchableOpacity onPress={()=>transition(x,"close")}><Text style={styles.danger}>Close applications</Text></TouchableOpacity>}
     </View>
   </View>)}
